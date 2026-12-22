@@ -77,10 +77,14 @@ def signals(state):
             continue
         # Risk-adjusted momentum: return per unit of hourly vol over the window.
         score = ret / (vol * math.sqrt(look))
-        ranked.append((sym, score, vol, ret))
+        ret6 = closes[-1] / closes[-7] - 1.0
+        ranked.append((sym, score, vol, ret, ret6))
+    # Regime filter: above the long EMA, a real (half-sigma) risk-adjusted
+    # uptrend over the lookback, and still rising over the last 6 bars so a
+    # fading bounce is not bought.
     eligible = [
         r for r in ranked
-        if r[3] > 0 and r[2] is not None and history[r[0]][-1] > ema.get(r[0], 0)
+        if r[1] >= 0.5 and r[4] > 0 and history[r[0]][-1] > ema.get(r[0], 0)
     ]
     eligible.sort(key=lambda r: (-r[1], r[0]))
     ranked.sort(key=lambda r: (-r[1], r[0]))
@@ -90,7 +94,7 @@ def signals(state):
 def target_weights(state, eligible):
     if not eligible:
         return {}
-    vols = sorted(v for _, _, v, _ in eligible)
+    vols = sorted(v for _, _, v, _, _ in eligible)
     median_vol = vols[len(vols) // 2]
     gross = min(1.0, max(GROSS_MIN, VOL_TARGET / median_vol))
     # Drawdown governor: de-risk as equity falls away from its peak.
@@ -103,7 +107,7 @@ def target_weights(state, eligible):
         elif dd > 0.03:
             gross *= 0.75
     # Inverse-vol weights, capped at MAX_WEIGHT with redistribution.
-    raw = {sym: 1.0 / vol for sym, _, vol, _ in eligible}
+    raw = {sym: 1.0 / vol for sym, _, vol, _, _ in eligible}
     weights = {}
     remaining = gross
     pool = dict(raw)
@@ -167,7 +171,11 @@ def on_batch(state, batch):
     min_notional = int(state.hello["fees"]["min_notional_quote_units"])
 
     # Probe exit: sell last probe if it still does not qualify on its own.
+    if probe_symbol is not None and probe_symbol in targets:
+        probe_symbol = None  # graduated from probe to a real position
+    exiting_probe = None
     if probe_symbol is not None and seq >= probe_sell_at and probe_symbol not in targets:
+        exiting_probe = probe_symbol
         pos = state.positions.get(probe_symbol)
         if pos is not None:
             orders.append({"side": "sell", "symbol": probe_symbol, "qty": pos.qty,
@@ -176,7 +184,7 @@ def on_batch(state, batch):
 
     sells, buys = [], []
     for sym in sorted(set(list(state.positions) + list(targets))):
-        if sym == probe_symbol and sym not in targets:
+        if sym == exiting_probe:
             continue
         pos = state.positions.get(sym)
         current = state.value(sym, pos.qty) / equity if pos else 0.0
@@ -195,7 +203,7 @@ def on_batch(state, batch):
             notional = int(equity * delta * PARTIAL)
             notional = min(notional, state.weight_room(sym))
             if notional >= min_notional:
-                score = next((s for name, s, _, _ in eligible if name == sym), 0.0)
+                score = next((s for name, s, _, _, _ in eligible if name == sym), 0.0)
                 buys.append((-score, sym, notional))
 
     # Probe entry: nothing qualifies and we hold nothing -> 1% in the calmest
