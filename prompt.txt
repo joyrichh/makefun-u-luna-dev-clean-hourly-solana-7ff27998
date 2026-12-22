@@ -1,0 +1,7 @@
+autopilot in makefun nya, kalo ada yg baru, gas garap
+
+Build ONE Make.Fun entry: Clean Hourly Solana Paper Bot Benchmark (Dec 22).
+Volatility-targeted trend-following with per-asset regime filter,
+inverse-vol sizing capped 25%, gross scaled by vol regime + drawdown
+governor, fee-aware hysteresis, probe trades. Round a-priori params,
+deterministic, no network/clock/random. Beat buy-and-hold.
